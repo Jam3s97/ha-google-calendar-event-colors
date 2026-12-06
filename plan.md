@@ -47,7 +47,7 @@ Status, 2026-10-18: repo setup (section 0), the read spike and the write spike a
 ## 3. Packaging
 
 - `custom_components/google/` is a copy of core's integration at the tag matching the installed HA version. `hacs.json` names it "Google Calendar (event colours)".
-- `manifest.json` adds `version`. Requirements use a range starting at core's version and capped below the next major (for example `gcal-sync>=9.2.0,<10`), because hassfest rejects exact pins. Details are in DIFFERENCES_FROM_CORE.md.
+- `manifest.json` adds `version`. Requirements use a range starting at core's version and capped below the next major (for example `gcal-sync>=9.2.2,<10`), because hassfest rejects exact pins. Details are in DIFFERENCES_FROM_CORE.md.
 - Install through HACS as a custom repository, category Integration. HA logs a warning that the custom integration overrides the built-in one; this is expected.
 
 ## 4. Read path: spike done
@@ -114,7 +114,7 @@ Re-run **with** `eventLabelVersion=1`:
 - Re-checked independently on HA_test (2026-10-18): the same Radicchio-label create returned no label without the parameter and the label with `eventLabelVersion=1`. Both test events were deleted.
 - **All 24 labels can be written**, including the 13 newer colours that have no `colorId`.
 - Send the parameter **only when writing a label**. Without it, every request behaves as before. With it, `colorId` is ignored, and a PUT that leaves out `eventLabelId` clears the label.
-- gcal_sync 9.2.0 can't send the parameter: `async_create_event` and `async_patch_event` take no query parameters.
+- gcal_sync 9.2.0 can't send the parameter: `async_create_event` and `async_patch_event` take no query parameters. Still true in 9.2.2 (checked 2026-12-06).
 - Label names belong to each calendar, and the same colour has a different label ID on each calendar. Read labels per calendar.
 - Events left on the calendar's **default colour** carry no `colorId` and no label in the API. Naming the matching label in Google (for example Grape → "Everyone") does **not** tag them. The integration bridges this itself (section 2).
 

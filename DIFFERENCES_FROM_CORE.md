@@ -34,7 +34,7 @@ Core exposes one calendar entity per Google calendar, and per-event colour never
 
 ### Creating events with a colour label
 
-Creating an event on a colour entity gives it that entity's label in Google. Core can't write labels: Google only accepts `eventLabelId` on writes when the request has the query parameter `eventLabelVersion=1`, and gcal_sync 9.2.0 has no way to send it.
+Creating an event on a colour entity gives it that entity's label in Google. Core can't write labels: Google only accepts `eventLabelId` on writes when the request has the query parameter `eventLabelVersion=1`, and gcal_sync (9.2.2, as of core 2026.12.0) has no way to send it.
 
 | File | Change |
 |--|--|
