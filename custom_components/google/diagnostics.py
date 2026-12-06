@@ -3,12 +3,14 @@
 from collections import Counter
 from typing import Any
 
+from gcal_sync.const import EVENT_SYNC
+
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .colours import events_in_scan_window
-from .store import EVENT_LABEL_ID, GoogleConfigEntry, SplitCalendar
+from .store import GoogleConfigEntry, SplitCalendar
 
 TO_REDACT = {
     "id",
@@ -23,20 +25,17 @@ TO_REDACT = {
 
 def redact_store(data: dict[str, Any]) -> dict[str, Any]:
     """Redact personal information from calendar events in the store."""
-    id_num = 0
-    diagnostics = {}
-    for store_data in data.values():
-        local_store: dict[str, Any] = store_data.get("event_sync", {})
-        for calendar_data in local_store.values():
-            id_num += 1
-            items: dict[str, Any] = calendar_data.get("items", {})
-            diagnostics[f"calendar#{id_num}"] = {
-                "events": [
-                    async_redact_data(item, TO_REDACT) for item in items.values()
-                ],
-                "sync_token_version": calendar_data.get("sync_token_version"),
-            }
-    return diagnostics
+    local_store: dict[str, Any] = data.get(EVENT_SYNC, {})
+    return {
+        f"calendar#{id_num}": {
+            "events": [
+                async_redact_data(item, TO_REDACT)
+                for item in calendar_data.get("items", {}).values()
+            ],
+            "sync_token_version": calendar_data.get("sync_token_version"),
+        }
+        for id_num, calendar_data in enumerate(local_store.values(), start=1)
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -53,38 +52,29 @@ async def async_get_config_entry_diagnostics(
     if data := await store.async_load():
         payload["store"] = redact_store(data)
     if split_calendars := config_entry.runtime_data.split_calendars:
+        numbers = store_numbers(data or {})
         payload["colour_splits"] = [
-            colour_split_diagnostics(split_calendar, data or {})
-            for split_calendar in split_calendars.values()
+            colour_split_diagnostics(split_calendar, numbers.get(calendar_id))
+            for calendar_id, split_calendar in split_calendars.items()
         ]
     return payload
 
 
 def store_numbers(data: dict[str, Any]) -> dict[str, str]:
-    """Return the `calendar#N` name redact_store gives each store key."""
-    numbers: dict[str, str] = {}
-    id_num = 0
-    for store_key, store_data in data.items():
-        for _ in store_data.get("event_sync", {}).values():
-            id_num += 1
-            numbers.setdefault(store_key, f"calendar#{id_num}")
-    return numbers
+    """Return the `calendar#N` name redact_store gives each calendar id."""
+    return {
+        calendar_id: f"calendar#{id_num}"
+        for id_num, calendar_id in enumerate(data.get(EVENT_SYNC, {}), start=1)
+    }
 
 
 def colour_split_diagnostics(
-    split_calendar: SplitCalendar, data: dict[str, Any]
+    split_calendar: SplitCalendar, store_number: str | None
 ) -> dict[str, Any]:
     """Return how a split calendar's events are bucketed, without label names."""
     split = split_calendar.split
-    stored_items = [
-        item
-        for sync_data in data.get(split_calendar.store_key, {})
-        .get("event_sync", {})
-        .values()
-        for item in sync_data.get("items", {}).values()
-    ]
     result: dict[str, Any] = {
-        "store": store_numbers(data).get(split_calendar.store_key),
+        "store": store_number,
         "calendar_color": split.calendar_background_color,
         "default_label": split.default_label.id if split.default_label else None,
         "labels": [
@@ -96,12 +86,9 @@ def colour_split_diagnostics(
             }
             for label in split.labels.values()
         ],
-        "stored_events_without_label_field": sum(
-            EVENT_LABEL_ID not in item for item in stored_items
-        ),
         "events": None,
     }
-    if (timeline := split_calendar.coordinator.data) is not None:
+    if (timeline := split_calendar.coordinator.data_or_none) is not None:
         buckets: Counter[str] = Counter()
         reasons: Counter[str] = Counter()
         for event in events_in_scan_window(timeline, dt_util.now()):

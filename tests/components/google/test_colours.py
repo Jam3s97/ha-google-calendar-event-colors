@@ -10,6 +10,7 @@ import urllib
 from gcal_sync.auth import API_BASE_URL
 from gcal_sync.model import CalendarBasic, Event
 import pytest
+from yarl import URL
 
 from custom_components.google.colours import (
     OTHER,
@@ -27,7 +28,7 @@ from custom_components.google.const import (
     CONF_SPLIT_CALENDARS,
     DOMAIN,
 )
-from custom_components.google.store import reset_stale_event_syncs
+from custom_components.google.store import STORAGE_VERSION
 from homeassistant.components.calendar import CalendarEntityFeature
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -37,7 +38,10 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from .conftest import (
@@ -385,6 +389,56 @@ async def test_options_flow_split_calendars(
         "split_calendars": [CALENDAR_ID],
         "ignore_unnamed_colours": False,
     }
+
+
+async def test_options_flow_lists_every_calendar_page(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    test_api_calendar: dict[str, Any],
+    mock_events_list,
+    component_setup: ComponentSetup,
+) -> None:
+    """Test calendars on every page of the calendar list can be split."""
+    second_calendar_id = "second-page@group.calendar.google.com"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{API_BASE_URL}/users/me/calendarList?pageToken=page-2",
+        json={
+            "items": [
+                {
+                    **test_api_calendar,
+                    "id": second_calendar_id,
+                    "summary": "Second Page Calendar",
+                    "primary": False,
+                }
+            ],
+            "nextSyncToken": "sync-token",
+        },
+    )
+
+    async def first_page(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        return AiohttpClientMockResponse(
+            method, url, json={"items": [test_api_calendar], "nextPageToken": "page-2"}
+        )
+
+    aioclient_mock.get(f"{API_BASE_URL}/users/me/calendarList", side_effect=first_page)
+    mock_events_list({"items": []})
+    mock_events_list({"items": []}, calendar_id=second_calendar_id)
+    assert await component_setup()
+
+    result = await hass.config_entries.options.async_init(
+        hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    )
+    assert result["type"] is FlowResultType.FORM
+    selector = next(
+        value
+        for key, value in result["data_schema"].schema.items()
+        if key == CONF_SPLIT_CALENDARS
+    )
+    assert [option["value"] for option in selector.config["options"]] == [
+        CALENDAR_ID,
+        second_calendar_id,
+    ]
 
 
 async def create_event(
@@ -910,7 +964,12 @@ async def test_ignore_from_fix_flow_removes_issue(
 
 
 def stored_event(raw: dict[str, Any], *, with_label_field: bool) -> dict[str, Any]:
-    """Return an event as gcal_sync stores it, optionally as an old version did."""
+    """Return an event as gcal_sync stores it.
+
+    Without the label field, it's an event an older gcal_sync stored (before it
+    read labels), or one gcal_sync 9.2.2 stored without a label (it leaves out
+    None fields).
+    """
     item = json.loads(Event(**raw).model_dump_json())
     if not with_label_field:
         del item["event_label_id"]
@@ -926,25 +985,16 @@ def sync_data(*items: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def test_reset_stale_event_syncs() -> None:
-    """Test only calendars with events stored without the label field are reset."""
-    old = stored_event(event("old", 1), with_label_field=False)
-    new = stored_event(event("new", 1), with_label_field=True)
-    data = {
-        "stale": {"event_sync": {"stale-calendar": sync_data(new, old)}},
-        "fresh": {"event_sync": {"fresh-calendar": sync_data(new)}},
-    }
-    assert reset_stale_event_syncs(data) == 1
-    assert data["stale"]["event_sync"]["stale-calendar"] == {
-        "items": {},
-        "sync_token": None,
-        "sync_token_version": 2,
-    }
-    assert data["fresh"]["event_sync"]["fresh-calendar"] == sync_data(new)
-    assert reset_stale_event_syncs(data) == 0
+def event_requests(aioclient_mock: AiohttpClientMocker) -> list[URL]:
+    """Return the URLs of the events requests made."""
+    return [
+        url
+        for method, url, *_ in aioclient_mock.mock_calls
+        if url.path.endswith("/events")
+    ]
 
 
-async def test_stale_store_resyncs_labels(
+async def test_v1_store_resyncs_labels(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_storage: dict[str, Any],
@@ -957,7 +1007,8 @@ async def test_stale_store_resyncs_labels(
     """Test events stored before gcal_sync read labels are fetched again.
 
     The stored copy of the Radicchio event has no label and no colorId, so it
-    would land on the default colour's entity until edited in Google.
+    would land on the default colour's entity until edited in Google. Core's
+    migration to store version 2 drops the cache, so everything is fetched again.
     """
     stale = stored_event(event("radicchio-label-only", 4), with_label_field=False)
     hass_storage[f"{DOMAIN}.{config_entry.entry_id}"] = {
@@ -972,17 +1023,55 @@ async def test_stale_store_resyncs_labels(
     )
     assert await component_setup()
 
-    event_requests = [
-        url
-        for method, url, *_ in aioclient_mock.mock_calls
-        if url.path.endswith("/events")
-    ]
-    assert event_requests
-    assert all("syncToken" not in url.query for url in event_requests)
+    assert event_requests(aioclient_mock)
+    assert all("syncToken" not in url.query for url in event_requests(aioclient_mock))
     assert await get_event_summaries(hass_client, f"{TEST_API_ENTITY}_radicchio") == [
         "radicchio-label-only"
     ]
     assert await get_event_summaries(hass_client, f"{TEST_API_ENTITY}_everyone") == []
+
+
+async def test_v2_store_without_label_fields_is_kept(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_storage: dict[str, Any],
+    aioclient_mock: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+    mock_calendar_get,
+    mock_events_list_items,
+    component_setup: ComponentSetup,
+) -> None:
+    """Test stored events without a label don't cause a full sync.
+
+    gcal_sync 9.2.2 leaves out the label field of events without a label, so
+    they must not be taken for events stored before gcal_sync read labels.
+    """
+    unlabelled = stored_event(event("no-colour", 4), with_label_field=False)
+    labelled = stored_event(
+        event("radicchio-label-only", 5, eventLabelId=LABEL_RADICCHIO),
+        with_label_field=True,
+    )
+    hass_storage[f"{DOMAIN}.{config_entry.entry_id}"] = {
+        "version": STORAGE_VERSION,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.{config_entry.entry_id}",
+        "data": {"event_sync": {CALENDAR_ID: sync_data(unlabelled, labelled)}},
+    }
+    mock_calendar_get(CALENDAR_ID, calendar_labels())
+    mock_events_list_items([])
+    assert await component_setup()
+
+    assert event_requests(aioclient_mock)
+    assert all(
+        url.query.get("syncToken") == "old-sync-token"
+        for url in event_requests(aioclient_mock)
+    )
+    assert await get_event_summaries(hass_client, f"{TEST_API_ENTITY}_radicchio") == [
+        "radicchio-label-only"
+    ]
+    assert await get_event_summaries(hass_client, f"{TEST_API_ENTITY}_everyone") == [
+        "no-colour"
+    ]
 
 
 async def test_diagnostics_colour_splits(
@@ -1036,7 +1125,6 @@ async def test_diagnostics_colour_splits(
                     "named": False,
                 },
             ],
-            "stored_events_without_label_field": 0,
             "events": {
                 "buckets": {
                     LABEL_CHILD1: 1,

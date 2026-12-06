@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any, cast, override
 
-from gcal_sync.api import Range, SyncEventsRequest
+from gcal_sync.api import CalendarListRequest, Range, SyncEventsRequest
 from gcal_sync.exceptions import ApiException
 from gcal_sync.model import (
     AccessRole,
@@ -16,7 +16,6 @@ from gcal_sync.model import (
     EventTypeEnum,
     ResponseStatus,
 )
-from gcal_sync.store import ScopedCalendarStore
 from gcal_sync.sync import CalendarEventSyncManager
 
 from homeassistant.components.calendar import (
@@ -209,8 +208,15 @@ async def async_setup_entry(
     """Set up the google calendar platform."""
     calendar_service = config_entry.runtime_data.service
     store = config_entry.runtime_data.store
+    calendar_items = []
+    request: CalendarListRequest | None = None
     try:
-        result = await calendar_service.async_list_calendars()
+        while True:
+            result = await calendar_service.async_list_calendars(request)
+            calendar_items.extend(result.items)
+            if not result.page_token:
+                break
+            request = CalendarListRequest(pageToken=result.page_token)
     except ApiException as err:
         raise PlatformNotReady(str(err)) from err
 
@@ -230,7 +236,7 @@ async def async_setup_entry(
     entities: list[GoogleCalendarEntity] = []
     split_calendar_ids = set(config_entry.options.get(CONF_SPLIT_CALENDARS, []))
     split_parent_unique_ids: set[str] = set()
-    for calendar_item in result.items:
+    for calendar_item in calendar_items:
         calendar_id = calendar_item.id
         if calendars and calendar_id in calendars:
             calendar_info = calendars[calendar_id]
@@ -240,6 +246,7 @@ async def async_setup_entry(
             )
             new_calendars.append(calendar_info)
 
+        sync_coordinator: CalendarSyncUpdateCoordinator | None = None
         for entity_description in _get_entity_descriptions(
             hass, config_entry, calendar_item, calendar_info
         ):
@@ -287,23 +294,25 @@ async def async_setup_entry(
                     entity_description.search,
                 )
             else:
-                request_template = SyncEventsRequest(
-                    calendar_id=calendar_id,
-                    start_time=dt_util.now() + SYNC_EVENT_MIN_TIME,
-                )
-                sync = CalendarEventSyncManager(
-                    calendar_service,
-                    store=ScopedCalendarStore(
-                        store, unique_id or entity_description.device_id
-                    ),
-                    request_template=request_template,
-                )
-                coordinator = CalendarSyncUpdateCoordinator(
-                    hass,
-                    config_entry,
-                    sync,
-                    entity_description.name or entity_description.key,
-                )
+                # Share one coordinator and store cache across all entities for
+                # the same calendar (e.g. primary, birthdays, working location).
+                if sync_coordinator is None:
+                    request_template = SyncEventsRequest(
+                        calendar_id=calendar_id,
+                        start_time=dt_util.now() + SYNC_EVENT_MIN_TIME,
+                    )
+                    sync = CalendarEventSyncManager(
+                        calendar_service,
+                        store=store,
+                        request_template=request_template,
+                    )
+                    sync_coordinator = CalendarSyncUpdateCoordinator(
+                        hass,
+                        config_entry,
+                        sync,
+                        calendar_item.summary or calendar_id,
+                    )
+                coordinator = sync_coordinator
             entities.append(
                 GoogleCalendarEntity(
                     coordinator,
@@ -625,7 +634,7 @@ async def _async_colour_entities(
         raise PlatformNotReady(str(err)) from err
     split = ColourSplit(calendar, calendar_item.background_color)
     config_entry.runtime_data.split_calendars[calendar_item.id] = SplitCalendar(
-        split=split, coordinator=coordinator, store_key=parent_unique_id
+        split=split, coordinator=coordinator
     )
     unique_id_prefix = f"{parent_unique_id}{COLOUR_UNIQUE_ID_MARKER}"
 
@@ -664,10 +673,13 @@ async def _async_colour_entities(
     @callback
     def async_update_colour_entities() -> None:
         nonlocal cleaned_up
-        if not coordinator.last_update_success or coordinator.data is None:
+        if (
+            not coordinator.last_update_success
+            or (timeline := coordinator.data_or_none) is None
+        ):
             return
         now = dt_util.now()
-        events = list(events_in_scan_window(coordinator.data, now))
+        events = list(events_in_scan_window(timeline, now))
         used = {split.bucket(event) for event in events}
         usages = [] if ignore_unnamed else unnamed_colours_in_use(split, events, now)
         config_entry.runtime_data.unnamed_colours[calendar_item.id] = (
