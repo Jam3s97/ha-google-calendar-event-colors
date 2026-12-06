@@ -1,17 +1,18 @@
 # Google Calendar (event colours)
 
-A custom version of Home Assistant's built-in Google Calendar (`google`) integration. It is based on the core integration at Home Assistant **2026.11.0** and overrides the built-in one when installed. It adds one virtual calendar entity per Google event colour, so dashboard calendar cards can colour events per person or purpose while you keep using a single shared Google calendar.
+A custom version of Home Assistant's built-in Google Calendar (`google`) integration. It is based on the core integration at Home Assistant **2026.12.0** and overrides the built-in one when installed. It adds one virtual calendar entity per Google event colour, so dashboard calendar cards can colour events per person or purpose while you keep using a single shared Google calendar.
 
 > [!WARNING]
 > **Use at your own risk.** The event colour features (everything listed in [DIFFERENCES_FROM_CORE.md](DIFFERENCES_FROM_CORE.md)) were written by Claude, Anthropic's AI model, using Claude Code. [@Jam3s97](https://github.com/Jam3s97) reviewed and tested them. The rest is Home Assistant's own Google Calendar integration. This project isn't affiliated with or supported by Home Assistant or Google. It can create and delete events in your Google calendars.
 
-**Status:** version 1.1.0, re-based on core's 2026.11.0 code. Version 1.0.0 (core's 2026.10.1 code) was tested in a development Home Assistant 2026.10.1 against real Google calendars (splitting, creating and deleting events, the Repairs issue), plus automated tests, and running on one production Home Assistant 2026.10.1 with the Daylight Calendar Card. The design and the findings behind it are in [plan.md](plan.md).
+**Status:** version 1.2.0, re-based on core's 2026.12.0 code. Version 1.0.0 (core's 2026.10.1 code) was tested in a development Home Assistant 2026.10.1 against real Google calendars (splitting, creating and deleting events, the Repairs issue), plus automated tests, and running on one production Home Assistant 2026.10.1 with the Daylight Calendar Card. The design and the findings behind it are in [plan.md](plan.md).
 
 ## Installation
 
 Requirements:
 
-- **Home Assistant 2026.11.0 or later.** This replaces the built-in integration with core's 2026.11.0 code plus the colour features, and it needs Home Assistant features added in 2026.11.0. On Home Assistant 2026.10.x, use version **1.0.0**: HACS still offers the newer version as an update there but refuses to install it ("This version requires Home Assistant 2026.11.0 or newer"), and for a new install you have to pick 1.0.0 from the version list. Version 1.0.0 also keeps working after you upgrade Home Assistant to 2026.11, so you can update this integration afterwards. Later Home Assistant releases may change core's Google integration; this project is re-based on them deliberately, and a weekly CI job flags when that's needed.
+- **Home Assistant 2026.12.0 or later.** This replaces the built-in integration with core's 2026.12.0 code plus the colour features, and it needs Home Assistant features added in 2026.12.0. On Home Assistant 2026.11.x, use version **1.1.1** (on 2026.10.x, **1.0.0**): HACS still offers the newer version as an update there but refuses to install it ("This version requires Home Assistant 2026.12.0 or newer"), and for a new install you have to pick the older version from the version list. Version 1.1.1 keeps working after you upgrade Home Assistant to 2026.12, so upgrade Home Assistant first and then update this integration. (Until you do, 1.1.1 on 2026.12 fetches all events again at each restart for calendars that have events without a colour. That's harmless, apart from the extra requests to Google.)
+- **After updating to 1.2.0**, the first start fetches all events again, because the event cache moves to core's new storage format. Going back to an older version afterwards needs the cache removed: stop Home Assistant, delete `.storage/google.<config entry id>` from the config folder, and start it again. Otherwise the older version can't read the cache and the calendars stop updating. Later Home Assistant releases may change core's Google integration; this project is re-based on them deliberately, and a weekly CI job flags when that's needed.
 - The Google Calendar integration set up as usual (see [Home Assistant's Google Calendar docs](https://www.home-assistant.io/integrations/google/)). Your existing config entry and entities are reused.
 - To create events, the integration needs **read/write** access: **Settings > Devices & services > Google Calendar > Configure**.
 
@@ -121,7 +122,7 @@ Home Assistant's create-event dialog has no colour field, so **choose the colour
 
 ## Relationship to core
 
-`custom_components/google/` is [home-assistant/core](https://github.com/home-assistant/core/tree/2026.11.0/homeassistant/components/google)'s integration at tag `2026.11.0`. Commit `2555cde` holds that copy unchanged, so `git diff 2555cde -- custom_components/google` shows everything this project changes.
+`custom_components/google/` is [home-assistant/core](https://github.com/home-assistant/core/tree/2026.12.0/homeassistant/components/google)'s integration at tag `2026.12.0`. Commit `66473a8` holds that copy unchanged, so `git diff 66473a8 -- custom_components/google` shows everything this project changes.
 
 Every difference from core, and why it was made, is listed in [DIFFERENCES_FROM_CORE.md](DIFFERENCES_FROM_CORE.md), along with the steps for upgrading to a new core version.
 
@@ -135,7 +136,7 @@ Every difference from core, and why it was made, is listed in [DIFFERENCES_FROM_
 
 ## Development
 
-Open the repo in the devcontainer and run `scripts/develop` to start a dev Home Assistant (2026.11.0) on port 8123. It links `custom_components/google` into `config/custom_components/`, where Home Assistant loads it from. Run the tests with `python3 -m pytest`.
+Open the repo in the devcontainer and run `scripts/develop` to start a dev Home Assistant (2026.12.0) on port 8123. It links `custom_components/google` into `config/custom_components/`, where Home Assistant loads it from. Run the tests with `python3 -m pytest`.
 
 This repository was scaffolded from [ludeeus/integration_blueprint](https://github.com/ludeeus/integration_blueprint).
 

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
-from gcal_sync.api import GoogleCalendarService
+from gcal_sync.api import CalendarListRequest, GoogleCalendarService
 from gcal_sync.exceptions import ApiException, ApiForbiddenException
 from gcal_sync.model import AccessRole, Calendar
 import probatio
@@ -439,14 +439,21 @@ class OptionsFlowHandler(OptionsFlowWithReload):
         runtime_data = getattr(self.config_entry, "runtime_data", None)
         if runtime_data is None:
             return {}
+        calendar_items: list[Calendar] = []
+        request: CalendarListRequest | None = None
         try:
-            result = await runtime_data.service.async_list_calendars()
+            while True:
+                result = await runtime_data.service.async_list_calendars(request)
+                calendar_items.extend(result.items)
+                if not result.page_token:
+                    break
+                request = CalendarListRequest(pageToken=result.page_token)
         except ApiException as err:
             _LOGGER.debug("Unable to list calendars: %s", err)
             return {}
         return {
             calendar.id: calendar
-            for calendar in result.items
+            for calendar in calendar_items
             if calendar.access_role != AccessRole.FREE_BUSY_READER
         }
 
@@ -462,7 +469,11 @@ class OptionsFlowHandler(OptionsFlowWithReload):
         for calendar_id in calendar_ids:
             coordinator = runtime_data.coordinators.get(calendar_id)
             calendar_item = self._calendars.get(calendar_id)
-            if coordinator is None or coordinator.data is None or not calendar_item:
+            if (
+                coordinator is None
+                or (timeline := coordinator.data_or_none) is None
+                or not calendar_item
+            ):
                 continue
             try:
                 calendar = await runtime_data.service.async_get_calendar(calendar_id)
@@ -471,7 +482,7 @@ class OptionsFlowHandler(OptionsFlowWithReload):
                 continue
             split = ColourSplit(calendar, calendar_item.background_color)
             if usages := unnamed_colours_in_use(
-                split, events_in_scan_window(coordinator.data, now), now
+                split, events_in_scan_window(timeline, now), now
             ):
                 unnamed[calendar_id] = (calendar_item.summary, usages)
         return unnamed

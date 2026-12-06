@@ -5,7 +5,6 @@ import logging
 from typing import TYPE_CHECKING, Any, override
 
 from gcal_sync.api import GoogleCalendarService
-from gcal_sync.const import EVENT_SYNC, ITEMS, SYNC_TOKEN
 from gcal_sync.store import CalendarStore
 
 from homeassistant.config_entries import ConfigEntry
@@ -21,11 +20,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 STORAGE_KEY_FORMAT = "{domain}.{entry_id}"
-STORAGE_VERSION = 1
+STORAGE_VERSION = 2
 # Buffer writes every few minutes (plus guaranteed to be written at shutdown)
 STORAGE_SAVE_DELAY_SECONDS = 120
-# Key gcal_sync writes on every stored event since it started reading labels
-EVENT_LABEL_ID = "event_label_id"
 
 type GoogleConfigEntry = ConfigEntry[GoogleRuntimeData]
 
@@ -37,7 +34,7 @@ class GoogleRuntimeData:
     service: GoogleCalendarService
     store: LocalCalendarStore
     coordinators: dict[str, CalendarSyncUpdateCoordinator] = field(default_factory=dict)
-    """Sync coordinator of each calendar's main entity, keyed by calendar id."""
+    """Sync coordinator of each calendar, keyed by calendar id."""
     unnamed_colours: dict[str, tuple[str, list[ColourUsage]]] = field(
         default_factory=dict
     )
@@ -52,31 +49,22 @@ class SplitCalendar:
 
     split: ColourSplit
     coordinator: CalendarSyncUpdateCoordinator
-    store_key: str
-    """Key of the calendar's sync data in the store."""
 
 
-def reset_stale_event_syncs(data: dict[str, Any]) -> int:
-    """Make gcal_sync re-sync calendars whose stored events have no label field.
+class _GoogleCalendarStore(Store[dict[str, Any]]):
+    """Store for Google Calendar data with migration support."""
 
-    Older gcal_sync versions didn't read `eventLabelId`, and gcal_sync didn't
-    invalidate stored events when it started to. Sync only fetches changed
-    events, so events stored before then never get their label, and those in
-    colours without a `colorId` are bucketed as uncoloured. Clearing the sync
-    token and events, as gcal_sync does for an invalid token, makes the next
-    sync fetch everything again. Returns the number of calendars reset.
-    """
-    reset = 0
-    for scope in data.values():
-        if not isinstance(scope, dict):
-            continue
-        for sync_data in scope.get(EVENT_SYNC, {}).values():
-            items: dict[str, Any] = sync_data.get(ITEMS) or {}
-            if any(EVENT_LABEL_ID not in item for item in items.values()):
-                sync_data[SYNC_TOKEN] = None
-                sync_data[ITEMS] = {}
-                reset += 1
-    return reset
+    @override
+    async def _async_migrate_func(
+        self,
+        old_major_version: int,
+        old_minor_version: int,
+        old_data: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Migrate from older storage versions."""
+        # Drop the cache on migration so the client library performs a full
+        # re-sync of all content into the new storage layout.
+        return {}
 
 
 class LocalCalendarStore(CalendarStore):
@@ -84,7 +72,7 @@ class LocalCalendarStore(CalendarStore):
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Initialize LocalCalendarStore."""
-        self._store = Store[dict[str, Any]](
+        self._store = _GoogleCalendarStore(
             hass,
             STORAGE_VERSION,
             STORAGE_KEY_FORMAT.format(domain=DOMAIN, entry_id=entry_id),
@@ -97,12 +85,6 @@ class LocalCalendarStore(CalendarStore):
         """Load data."""
         if self._data is None:
             self._data = await self._store.async_load() or {}
-            if reset := reset_stale_event_syncs(self._data):
-                _LOGGER.info(
-                    "Re-syncing %d calendar(s) whose stored events were saved "
-                    "without colour labels",
-                    reset,
-                )
         return self._data
 
     @override

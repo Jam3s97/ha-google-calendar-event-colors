@@ -6,14 +6,14 @@ This file lists every way `custom_components/google/` (and its tests) differs fr
 
 | | |
 |--|--|
-| Core version | `2026.11.0` |
-| Source | [`homeassistant/components/google`](https://github.com/home-assistant/core/tree/2026.11.0/homeassistant/components/google) and [`tests/components/google`](https://github.com/home-assistant/core/tree/2026.11.0/tests/components/google) |
-| Unmodified copy | commit `2555cde` (the previous base, 2026.10.1, was `6ce6cd2`) |
+| Core version | `2026.12.0` |
+| Source | [`homeassistant/components/google`](https://github.com/home-assistant/core/tree/2026.12.0/homeassistant/components/google) and [`tests/components/google`](https://github.com/home-assistant/core/tree/2026.12.0/tests/components/google) |
+| Unmodified copy | commit `66473a8` (the previous bases were 2026.11.0, `2555cde`, and 2026.10.1, `6ce6cd2`) |
 
 To see the full diff against core:
 
 ```sh
-git diff 2555cde -- custom_components/google tests/components/google
+git diff 66473a8 -- custom_components/google tests/components/google
 ```
 
 ## Feature changes
@@ -28,13 +28,13 @@ Core exposes one calendar entity per Google calendar, and per-event colour never
 |--|--|
 | `colours.py` | **New.** Colour tables (label colour, legacy event `colorId` and legacy calendar colour for each of the 24 picker colours) and `ColourSplit`, which assigns each event to a label: `eventLabelId`, else `colorId`, else the calendar's default colour (named or not), else Other. |
 | `const.py` | Adds the `CONF_SPLIT_CALENDARS` option. |
-| `calendar.py` | `GoogleCalendarColourEntity` (a subclass of `GoogleCalendarEntity`) adds a colour check to `_event_filter` and **shares the real calendar's coordinator**, so there is no extra sync. `_async_colour_entities()` makes one `calendars.get` call per split calendar to read its labels, creates entities up front for named labels and the default colour's label (named or not), and for Other only when the calendar's colour matches no label. It adds entities for unnamed labels, and otherwise Other, once events use them, and removes stale colour entities after the first refresh. `async_setup_entry` calls it for split calendars and removes colour entities of calendars that are no longer split. Colour entity unique IDs are `<calendar unique id>-colour-<label id or other>`. |
-| `config_flow.py` | The options flow adds a "Calendars to split by event colour" multi-select when the entry is loaded. It keeps the other option values when saving, because the field isn't shown when the calendar list is unavailable. |
+| `calendar.py` | `GoogleCalendarColourEntity` (a subclass of `GoogleCalendarEntity`) adds a colour check to `_event_filter` and **shares the calendar's sync coordinator** (since 2026.12.0 core shares one per calendar between its own entities too), so there is no extra sync. `_async_colour_entities()` makes one `calendars.get` call per split calendar to read its labels, creates entities up front for named labels and the default colour's label (named or not), and for Other only when the calendar's colour matches no label. It adds entities for unnamed labels, and otherwise Other, once events use them, and removes stale colour entities after the first refresh. `async_setup_entry` calls it for split calendars and removes colour entities of calendars that are no longer split. Colour entity unique IDs are `<calendar unique id>-colour-<label id or other>`. |
+| `config_flow.py` | The options flow adds a "Calendars to split by event colour" multi-select when the entry is loaded. It reads every page of the calendar list, as core's setup does since 2026.12.0. It keeps the other option values when saving, because the field isn't shown when the calendar list is unavailable. |
 | `strings.json`, `translations/en.json` | Label and help text for the new option. |
 
 ### Creating events with a colour label
 
-Creating an event on a colour entity gives it that entity's label in Google. Core can't write labels: Google only accepts `eventLabelId` on writes when the request has the query parameter `eventLabelVersion=1`, and gcal_sync 9.2.0 has no way to send it.
+Creating an event on a colour entity gives it that entity's label in Google. Core can't write labels: Google only accepts `eventLabelId` on writes when the request has the query parameter `eventLabelVersion=1`, and gcal_sync (9.2.2, as of core 2026.12.0) has no way to send it.
 
 | File | Change |
 |--|--|
@@ -53,8 +53,8 @@ Colours without a name in Google get entities named after the colour. Core has n
 | `const.py` | Adds the `CONF_IGNORE_UNNAMED_COLOURS` option ("Don't remind me to name colours"). |
 | `colour_issues.py` | **New.** Creates, replaces and deletes the fixable Repairs issue `unnamed_colours` (with `data={"entry_id": ...}`), one per split calendar. The issue id is `unnamed_colours_<entry id>_<calendar hash>_<hash of the unnamed label ids>`, so an ignored issue comes back as a new one when the set of unnamed colours changes. |
 | `repairs.py` | **New.** The issue's fix flow: a menu that repeats the colour list and offers **I've named them: reload the integration** (schedules a reload) or **Don't remind me to name colours** (sets `CONF_IGNORE_UNNAMED_COLOURS` and schedules a reload). The menu passes `step_id`, which Home Assistant requires from 2027.5.0. |
-| `store.py` | `GoogleRuntimeData` gains `coordinators` (each calendar's main sync coordinator, keyed by calendar id) and `unnamed_colours` (the latest result per split calendar), both read by the options flow. |
-| `calendar.py` | Registers each calendar's main sync coordinator in `runtime_data.coordinators`. The colour entities' coordinator listener also stores the unnamed colours and updates the issue; with `CONF_IGNORE_UNNAMED_COLOURS` on it stores none, which deletes the issue. Setup deletes the issues of calendars that are no longer split. |
+| `store.py` | `GoogleRuntimeData` gains `coordinators` (each calendar's sync coordinator, keyed by calendar id) and `unnamed_colours` (the latest result per split calendar), both read by the options flow. |
+| `calendar.py` | Registers each calendar's sync coordinator in `runtime_data.coordinators`. The colour entities' coordinator listener also stores the unnamed colours and updates the issue; with `CONF_IGNORE_UNNAMED_COLOURS` on it stores none, which deletes the issue. Setup deletes the issues of calendars that are no longer split. |
 | `__init__.py` | `async_remove_entry` deletes the entry's issues. |
 | `config_flow.py` | The options form adds a "Don't remind me to name colours" checkbox (shown with the split multi-select). Unless it's ticked, the options form's description lists unnamed colours in calendars that are already split. When a newly ticked calendar uses unnamed colours, a second step (`unnamed_colours`) lists them with samples and asks **Split now** or **Wait**. Wait is the default; it leaves those calendars unsplit and is followed by a `not_split` confirmation step (a form, because the options dialog ignores a `create_entry` description). It reads the labels with one `calendars.get` call per newly ticked calendar, and the events from that calendar's coordinator. With the checkbox ticked (in the same submit or before), the `unnamed_colours` step is skipped. |
 | `strings.json`, `translations/en.json` | Text for the options description, the `unnamed_colours` and `not_split` steps, the `unnamed_action` selector, the `ignore_unnamed_colours` checkbox, and the `unnamed_colours` issue and its fix flow. |
@@ -69,13 +69,9 @@ Some cards (for example the Daylight Calendar Card) set a colour per entity in t
 
 Known limitation: a colour entity's state (the current/next event) only looks at the calendar's next 20 upcoming events (core's `MAX_UPCOMING_EVENTS`), so a colour with no event among them shows as off. Event lists from `async_get_events` (which cards use) are not affected.
 
-### Re-syncing events stored without labels
+### Re-syncing events stored without labels (removed)
 
-gcal_sync started reading `eventLabelId` without changing its store version (`VERSION = 2` in `gcal_sync/sync.py`), and sync only fetches changed events. So events stored by an older gcal_sync (for example by core's integration before switching to this one) never get their label until edited in Google. Those in the 13 newer colours have no `colorId` either, so they were bucketed as uncoloured: on the default colour's entity, or on Other. Core is unaffected because it doesn't use labels.
-
-| File | Change |
-|--|--|
-| `store.py` | `reset_stale_event_syncs()` clears the sync token and stored events of any calendar with a stored event that has no `event_label_id` key (current gcal_sync always writes it), as gcal_sync does for an invalid token, so the next sync fetches everything again. `LocalCalendarStore.async_load` runs it when the store is first loaded and logs how many calendars it reset. It only fires once per calendar, because re-synced events all have the key. Drop it if gcal_sync bumps its store version for labels. |
+v1.1.1 cleared the sync data of any calendar with a stored event that had no `event_label_id` key, so events stored by a gcal_sync that didn't read labels were fetched again. It was removed with the 2026.12.0 re-base. Core's store version 2 (2026.12.0) drops every version 1 cache, which fetches everything again with a gcal_sync that reads labels. gcal_sync 9.2.2 also leaves out None fields when storing, so a stored event without a label has no `event_label_id` key, and the check would have re-synced such calendars at every start.
 
 ### Colour diagnostics
 
@@ -84,8 +80,8 @@ Core's diagnostics show each event's `color_id` and `event_label_id`, but not th
 | File | Change |
 |--|--|
 | `colours.py` | `ColourSplit.classify()` returns an event's bucket and the reason it's there (`REASON_*`: label, `colorId`, default colour, or for Other: unknown label, `colorId` with no label, or no colour on a calendar whose colour matches no label). `bucket()` uses it. `ColourSplit` keeps the calendar's colour as `calendar_background_color`. |
-| `store.py`, `calendar.py` | `GoogleRuntimeData.split_calendars` holds each split calendar's `ColourSplit`, coordinator and store key (a `SplitCalendar`), set by `_async_colour_entities()`. |
-| `diagnostics.py` | When any calendar is split, adds `colour_splits`: for each one, its `calendar#N` in `store`, the calendar's colour, the default colour's label, each label's id, colour and whether it's named (never the name, which can identify people), the number of stored events without an `event_label_id` key, and event counts per bucket and per reason over the scan window. Core's output is unchanged when nothing is split. |
+| `store.py`, `calendar.py` | `GoogleRuntimeData.split_calendars` holds each split calendar's `ColourSplit` and coordinator (a `SplitCalendar`), keyed by calendar id, set by `_async_colour_entities()`. |
+| `diagnostics.py` | When any calendar is split, adds `colour_splits`: for each one, its `calendar#N` in `store` (by its calendar id in the store's `event_sync`), the calendar's colour, the default colour's label, each label's id, colour and whether it's named (never the name, which can identify people), and event counts per bucket and per reason over the scan window. Core's output is unchanged when nothing is split. |
 
 ## Packaging changes
 
@@ -94,8 +90,8 @@ These changes make core's code run as a custom integration. They don't change ho
 | File | Change | Why |
 |--|--|--|
 | `manifest.json` | `name` is "Google Calendar (event colours)". Adds `version` and `issue_tracker`, and points `documentation` and `codeowners` at this repo. | Hassfest requires these for custom integrations. |
-| `manifest.json` | Sets the integration version (`1.1.0`). | HACS and the Marketplace show it, and hassfest requires it. |
-| `manifest.json` | `requirements` uses ranges such as `gcal-sync>=9.2.0,<10` instead of core's `==` pins. | Hassfest rejects exact pins on packages Home Assistant depends on. The `<next major` cap blocks untested breaking releases. The dev and CI requirements still use core's exact versions. |
+| `manifest.json` | Sets the integration version (`1.2.0`). | HACS and the Marketplace show it, and hassfest requires it. |
+| `manifest.json` | `requirements` uses ranges such as `gcal-sync>=9.2.2,<10` instead of core's `==` pins. | Hassfest rejects exact pins on packages Home Assistant depends on. The `<next major` cap blocks untested breaking releases. The dev and CI requirements still use core's exact versions. |
 | `translations/en.json` | Added. Generated from `strings.json` with the `[%key:...%]` references filled in from core's `homeassistant/strings.json`. | Core builds this file at release time, but a custom integration only loads `translations/`. |
 | `strings.json`, `quality_scale.yaml` | Kept as files. `quality_scale.yaml` is unchanged. `strings.json` only changes for features listed above, and `translations/en.json` is regenerated from it. | Kept as a reference for diffing against core. Home Assistant ignores both files for a custom integration. |
 
@@ -107,11 +103,11 @@ These changes make core's code run as a custom integration. They don't change ho
 | `tests/conftest.py`, `pytest.ini`, `tests/__init__.py`, `tests/components/__init__.py` | Added. | They set asyncio mode for pytest, and `-p no:respx` so Home Assistant's httpx alias is installed before respx is imported (as `pytest-homeassistant`'s README asks). |
 | `tests/conftest.py` | Defines the `snapshot` fixture with `HomeAssistantSnapshotExtension`, as core's `tests/conftest.py` does. | pytest-homeassistant sets this from a plugin, so it only applies if that plugin loads after syrupy. In CI syrupy loaded last, looked in `__snapshots__/` and failed `test_diagnostics` with "Snapshot does not exist". |
 | `tests/ruff.toml` | Core's test ruff config, with first-party packages adjusted. | Matches how core lints its tests. |
-| `tests/components/google/test_colours.py` | **New.** Tests for the colour split rule, the colour entities, rename stability, stale-entity clean-up, the options flow, creating (label in the body, `eventLabelVersion=1` in the URL only when writing a label) and deleting events on colour entities, unnamed-colour detection, the Repairs issue (including that an ignored issue returns for a new colour) and its fix flow, the options flow's unnamed-colours step, the "Don't remind me" option, an unnamed default colour, when Other is created or removed, the `color` attribute, the reason each event is in its bucket, re-syncing events stored without a label field, and the colour diagnostics. | Tests for the colour entities. |
+| `tests/components/google/test_colours.py` | **New.** Tests for the colour split rule, the colour entities, rename stability, stale-entity clean-up, the options flow, creating (label in the body, `eventLabelVersion=1` in the URL only when writing a label) and deleting events on colour entities, unnamed-colour detection, the Repairs issue (including that an ignored issue returns for a new colour) and its fix flow, the options flow's unnamed-colours step, the "Don't remind me" option, an unnamed default colour, when Other is created or removed, the `color` attribute, the reason each event is in its bucket, that a version 1 store is fetched again with labels while a version 2 store with unlabelled events keeps its sync token, the options flow listing calendars from every page, and the colour diagnostics. | Tests for the colour entities. |
 
 ## Upgrading to a new core version
 
-The unmodified copies form a side branch: each one is core's files at a tag, committed on top of the previous copy. Merging the new copy into this branch makes git apply core's upstream changes to the modified files, so only real conflicts need resolving. (Used for 2026.11.0.)
+The unmodified copies form a side branch: each one is core's files at a tag, committed on top of the previous copy. Merging the new copy into this branch makes git apply core's upstream changes to the modified files, so only real conflicts need resolving. (Used for 2026.11.0 and 2026.12.0.)
 
 1. Export core's files at the new tag, for example with a blobless clone: `git fetch --depth 1 --filter=blob:none origin refs/tags/<tag>:refs/tags/<tag>`, then `git archive <tag> homeassistant/components/google tests/components/google`.
 2. Make the new unmodified copy on top of the current base, byte for byte:
