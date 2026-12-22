@@ -119,5 +119,5 @@ The unmodified copies form a side branch: each one is core's files at a tag, com
 3. Merge it into a working branch: `git merge --no-ff core/<tag>`. Resolve conflicts by keeping core's change and re-applying ours as listed above.
 4. In the tests, rename `homeassistant.components.google` as described under **Test changes**. New core test code arrives through the merge, so check the whole files, not only the conflicts.
 5. Regenerate `translations/en.json` from `strings.json`, filling the `[%key:...%]` references from core's `homeassistant/strings.json` at the new tag.
-6. Update this file's **Base** section, the version pins in `requirements_dev.txt` (Home Assistant, the integration's requirements, and `pytest-homeassistant`, which has the same version number as Home Assistant), `hacs.json`, and `CLAUDE.md`.
+6. Update this file's **Base** section, the version pins in `requirements_dev.txt` (Home Assistant, the version in the `package_constraints.txt` URL, the integration's requirements, and `pytest-homeassistant`, which has the same version number as Home Assistant), `hacs.json`, and `CLAUDE.md`.
 7. Merge the pull request with a merge commit, not squash or rebase, so the unmodified copy stays in the history.

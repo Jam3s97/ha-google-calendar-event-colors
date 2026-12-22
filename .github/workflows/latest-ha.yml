@@ -94,10 +94,13 @@ jobs:
           fi
 
       - name: Install requirements
+        # requirements_dev.txt applies core's constraints for the base version;
+        # the upgrade applies the ones for the version being tested.
         run: |
           python3 -m pip install -r requirements_common.txt
           python3 -m pip install -r requirements_dev.txt
-          python3 -m pip install --upgrade "homeassistant==${HA_VERSION}" "pytest-homeassistant==${HA_VERSION}"
+          python3 -m pip install --upgrade "homeassistant==${HA_VERSION}" "pytest-homeassistant==${HA_VERSION}" \
+            -c "https://raw.githubusercontent.com/home-assistant/core/${HA_VERSION}/homeassistant/package_constraints.txt"
           python3 -m pip show homeassistant pytest-homeassistant | grep -E "^(Name|Version)"
 
       - name: Run tests
