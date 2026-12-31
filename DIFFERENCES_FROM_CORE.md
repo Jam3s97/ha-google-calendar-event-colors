@@ -90,8 +90,8 @@ These changes make core's code run as a custom integration. They don't change ho
 | File | Change | Why |
 |--|--|--|
 | `manifest.json` | `name` is "Google Calendar (event colours)". Adds `version` and `issue_tracker`, and points `documentation` and `codeowners` at this repo. | Hassfest requires these for custom integrations. |
-| `manifest.json` | Sets the integration version (`1.2.0`). | HACS and the Marketplace show it, and hassfest requires it. |
-| `manifest.json` | `requirements` uses ranges such as `gcal-sync>=9.2.2,<10` instead of core's `==` pins. | Hassfest rejects exact pins on packages Home Assistant depends on. The `<next major` cap blocks untested breaking releases. The dev and CI requirements still use core's exact versions. |
+| `manifest.json` | Sets the integration version (`1.2.1`). | HACS and the Marketplace show it, and hassfest requires it. |
+| `manifest.json` | `requirements` uses ranges such as `gcal-sync>=9.2.2,<10` instead of core's `==` pins. | Hassfest rejects exact pins on packages Home Assistant depends on. The `<next major` cap blocks untested breaking releases. `ical` is `>=14.3.1,<17`, because core moves from 14.3.1 to 16.0.0 in 2027.1 and the tests pass with both. The dev and CI requirements still use core's exact versions. |
 | `translations/en.json` | Added. Generated from `strings.json` with the `[%key:...%]` references filled in from core's `homeassistant/strings.json`. | Core builds this file at release time, but a custom integration only loads `translations/`. |
 | `strings.json`, `quality_scale.yaml` | Kept as files. `quality_scale.yaml` is unchanged. `strings.json` only changes for features listed above, and `translations/en.json` is regenerated from it. | Kept as a reference for diffing against core. Home Assistant ignores both files for a custom integration. |
 
